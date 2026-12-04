@@ -97,6 +97,8 @@ ipc_thread(void *param)
 	pthread_set_name_np(pthread_self(), "IPC thread");
 	ctx = (struct ipc_thread_ctx *)param;
 	while ((fd = accept(ctx->sockfd, NULL, NULL)) != -1) {
+		bool suspended = false;
+
 		nvl = nvlist_recv(fd, 0);
 		if (nvl == NULL) {
 			EPRINTLN("%s: nvlist_recv() failed: %s", __func__,
@@ -105,26 +107,35 @@ ipc_thread(void *param)
 			continue;
 		}
 
-		cmdname = nvlist_get_string(nvl, "cmd");
-		if (cmdname == NULL) {
+		if (!nvlist_exists_string(nvl, "cmd")) {
 			nvlist_add_string(nvl, "error", "missing command name");
 			nvlist_send(fd, nvl);
 			nvlist_destroy(nvl);
 			close(fd);
 			continue;
 		}
+		cmdname = nvlist_get_string(nvl, "cmd");
 		reply = handle_message(ctx->vmctx, nvl);
 		if (reply == NULL) {
 			reply = nvlist_create(0);
 			nvlist_add_stringf(reply, "error", "command '%s' not found",
 			    cmdname);
 		}
+		if (nvlist_exists_string(reply, "status") &&
+		    strcmp(nvlist_get_string(reply, "status"), "suspended") == 0)
+			suspended = true;
+
 		/* The handler should set the error message if need be. */
 		nvlist_send(fd, reply);
 
 		nvlist_destroy(nvl);
 		nvlist_destroy(reply);
 		close(fd);
+
+		if (suspended) {
+			vm_destroy(ctx->vmctx);
+			exit(BHYVE_EXIT_SUSPEND);
+		}
 	}
 
 	return (NULL);

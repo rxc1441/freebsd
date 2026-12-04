@@ -2,6 +2,8 @@ PACKAGE=	tests
 
 TESTSDIR=       ${TESTSBASE}/sys/netpfil/ipfw
 
+ATF_TESTS_C+=	nat44_config
+
 ATF_TESTS_SH+=	fwd \
 		divert \
 		ipv6-flow-id \
@@ -9,6 +11,7 @@ ATF_TESTS_SH+=	fwd \
 		lookup \
 		nat \
 		table \
+		tcpmss \
 		unmapped
 
 ATF_TESTS_C+=	nat_getlog

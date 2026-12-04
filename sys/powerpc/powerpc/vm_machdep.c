@@ -90,6 +90,7 @@
 #include <machine/frame.h>
 #include <machine/md_var.h>
 #include <machine/pcb.h>
+#include <machine/psl.h>
 #include <machine/reg.h>
 
 #include <dev/ofw/openfirm.h>
@@ -145,6 +146,14 @@ cpu_fork(struct thread *td1, struct proc *p2, struct thread *td2, int flags)
 	tf->fixreg[FIRSTARG] = 0;
 	tf->fixreg[FIRSTARG + 1] = 0;
 	tf->cr &= ~0x10000000;
+
+#ifdef AIM
+	/*
+	 * Clear single stepping for the child to avoid a trap on the first
+	 * instruction in the child.
+	 */
+	tf->srr1 &= ~PSL_SE;
+#endif
 
 	cf = (struct callframe *)tf - 1;
 	memset(cf, 0, sizeof(struct callframe));
@@ -283,9 +292,15 @@ cpu_procctl(struct thread *td, int idtype, id_t id, int com, void *data)
 				break;
 			}
 		}
-		error = pget(id, PGET_CANSEE | PGET_NOTWEXIT | PGET_NOTID, &p);
-		if (error != 0)
-			break;
+		if (id == 0) {
+			p = curproc;
+			PROC_LOCK(p);
+		} else {
+			error = pget(id, PGET_CANSEE | PGET_NOTWEXIT |
+			    PGET_NOTID, &p);
+			if (error != 0)
+				break;
+		}
 		if (com == PROC_LA_CTL)
 			cpu_procctl_la_ctl(p, val);
 		else

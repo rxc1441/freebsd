@@ -1469,20 +1469,20 @@ lkpi_pci_msi_desc_alloc(unsigned int irq)
 		return (NULL);
 
 	vec = pdev->dev.irq_start - irq;
+	desc = pdev->msi_desc[vec];
 
-	if (pdev->msi_desc[vec] != NULL)
-		return (pdev->msi_desc[vec]);
+	if (desc == NULL) {
+		desc = malloc(sizeof(*desc), M_DEVBUF, M_WAITOK | M_ZERO);
+		/* Early visiblility, uninitiailized; but no other consumers. */
+		pdev->msi_desc[vec] = desc;
+	}
 
 	dinfo = device_get_ivars(dev->bsddev);
 	msi = &dinfo->cfg.msi;
 
-	desc = malloc(sizeof(*desc), M_DEVBUF, M_WAITOK | M_ZERO);
-
 	desc->pci.msi_attrib.is_64 =
 	   (msi->msi_ctrl & PCIM_MSICTRL_64BIT) ? true : false;
 	desc->msg.data = msi->msi_data;
-
-	pdev->msi_desc[vec] = desc;
 
 	return (desc);
 }
@@ -1842,7 +1842,7 @@ linux_dma_trie_free(struct pctrie *ptree, void *node)
 PCTRIE_DEFINE(LINUX_DMA, lkpi_dma_obj, dma_addr, linux_dma_trie_alloc,
     linux_dma_trie_free);
 
-#if defined(__i386__) || defined(__amd64__) || defined(__aarch64__)
+#if defined(__amd64__) || defined(__aarch64__)
 static dma_addr_t
 linux_dma_map_phys_common(struct device *dev, vm_paddr_t phys, size_t len,
     bus_dma_tag_t dmat)
@@ -1941,7 +1941,7 @@ linux_dma_map_phys(struct device *dev, vm_paddr_t phys, size_t len)
 	return (lkpi_dma_map_phys(dev, phys, len, DMA_NONE, 0));
 }
 
-#if defined(__i386__) || defined(__amd64__) || defined(__aarch64__)
+#if defined(__amd64__) || defined(__aarch64__)
 void
 lkpi_dma_unmap(struct device *dev, dma_addr_t dma_addr, size_t len,
     enum dma_data_direction direction, unsigned long attrs)

@@ -823,12 +823,7 @@ pmc_force_context_switch(void)
 uint64_t
 pmc_rdtsc(void)
 {
-#if defined(__i386__)
-	/* Unfortunately get_cyclecount on i386 uses cpu_ticks. */
-	return (rdtsc());
-#else
 	return (get_cyclecount());
-#endif
 }
 
 /*
@@ -2735,8 +2730,8 @@ pmc_allocate_pmc_descriptor(void)
 
 	pmc = malloc(sizeof(struct pmc), M_PMC, M_WAITOK | M_ZERO);
 	pmc->pm_runcount = counter_u64_alloc(M_WAITOK);
-	pmc->pm_pcpu_state = malloc(sizeof(struct pmc_pcpu_state) * mp_ncpus,
-	    M_PMC, M_WAITOK | M_ZERO);
+	pmc->pm_pcpu_state = malloc(pmc_cpu_max() *
+	    sizeof(struct pmc_pcpu_state), M_PMC, M_WAITOK | M_ZERO);
 	PMCDBG1(PMC,ALL,1, "allocate-pmc -> pmc=%p", pmc);
 
 	return (pmc);

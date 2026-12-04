@@ -431,6 +431,8 @@
         ..
         libkvm
         ..
+        liblutok
+        ..
         libmd
         ..
         libmp
@@ -446,6 +448,8 @@
         librt
         ..
         libsbuf
+        ..
+        libsys
         ..
         libsysdecode
         ..
@@ -1299,6 +1303,10 @@
         ..
     ..
     usr.sbin
+        bhyve
+        ..
+        bsdconfig
+        ..
         certctl
         ..
         chown

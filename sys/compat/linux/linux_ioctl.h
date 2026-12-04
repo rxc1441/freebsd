@@ -698,6 +698,22 @@ struct linux_termio {
 	unsigned char c_cc[LINUX_NCC];
 };
 
+#ifdef __powerpc__
+/*
+ * PowerPC kept the BSD-derived layout: c_cc[] comes before c_line and the
+ * line speeds are part of the structure.
+ */
+struct linux_termios {
+	unsigned int c_iflag;
+	unsigned int c_oflag;
+	unsigned int c_cflag;
+	unsigned int c_lflag;
+	unsigned char c_cc[LINUX_NCCS];
+	unsigned char c_line;
+	unsigned int c_ispeed;
+	unsigned int c_ospeed;
+};
+#else
 struct linux_termios {
 	unsigned int c_iflag;
 	unsigned int c_oflag;
@@ -706,6 +722,7 @@ struct linux_termios {
 	unsigned char c_line;
 	unsigned char c_cc[LINUX_NCCS];
 };
+#endif
 
 struct linux_termios2 {
 	unsigned int c_iflag;
@@ -794,5 +811,8 @@ SYSINIT(n##_ioctl_register, SI_SUB_KLD, SI_ORDER_MIDDLE,	\
     linux_ioctl_register_handler, &n##_linux_handler);		\
 SYSUNINIT(n##_ioctl_unregister, SI_SUB_KLD, SI_ORDER_MIDDLE,	\
     linux_ioctl_unregister_handler, &n##_linux_handler)
+
+/* For overrides. */
+int	linux_ioctl_termio(struct thread *td, struct linux_ioctl_args *args);
 
 #endif /* !_LINUX_IOCTL_H_ */

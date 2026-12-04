@@ -267,6 +267,15 @@ sendsig(sig_t catcher, ksiginfo_t *ksi, sigset_t *mask)
 	if (td->td_pcb->pcb_flags & PCB_FPU)
 		tf->srr1 = tf->srr1 & ~(PSL_FE0 | PSL_FE1);
 
+#ifdef AIM
+	/*
+	 * The debugger asked to step the interrupted instruction stream, not
+	 * the handler: run the handler at full speed.  The context saved
+	 * above still has MSR[SE], so sigreturn(2) resumes stepping.
+	 */
+	tf->srr1 &= ~PSL_SE;
+#endif
+
 	/*
 	 * Set up the registers to return to sigcode.
 	 *
@@ -617,6 +626,24 @@ cleanup_power_extras(struct thread *td)
 }
 
 /*
+ * Forget the facility state a thread inherited with a copy of another
+ * thread's PCB.  cpu_switch() reloads FSCR and DSCR from the PCB whenever
+ * the old or the new thread has changed them and relies on the fields of
+ * a thread that has not being zero.
+ */
+static void
+reset_power_extras(struct pcb *pcb)
+{
+
+	pcb->pcb_flags = 0;
+	pcb->pcb_dscr = 0;
+	pcb->pcb_fscr = 0;
+	pcb->pcb_tar = 0;
+	memset(&pcb->pcb_ebb, 0, sizeof(pcb->pcb_ebb));
+	memset(&pcb->pcb_lm, 0, sizeof(pcb->pcb_lm));
+}
+
+/*
  * Ensure the PCB has been updated in preparation for copying a thread.
  *
  * This is needed because normally this only happens during switching tasks,
@@ -717,7 +744,7 @@ exec_setregs(struct thread *td, struct image_params *imgp, uintptr_t stack)
 	#endif
 	tf->srr1 = psl_userset | PSL_FE_DFLT;
 	cleanup_power_extras(td);
-	td->td_pcb->pcb_flags = 0;
+	reset_power_extras(td->td_pcb);
 }
 
 #ifdef COMPAT_FREEBSD32
@@ -743,7 +770,7 @@ ppc32_setregs(struct thread *td, struct image_params *imgp, uintptr_t stack)
 	tf->srr0 = imgp->entry_addr;
 	tf->srr1 = psl_userset32 | PSL_FE_DFLT;
 	cleanup_power_extras(td);
-	td->td_pcb->pcb_flags = 0;
+	reset_power_extras(td->td_pcb);
 }
 #endif
 
@@ -810,7 +837,10 @@ set_fpregs(struct thread *td, struct fpreg *fpregs)
 	int i;
 
 	pcb = td->td_pcb;
-	pcb->pcb_flags |= PCB_FPREGS;
+	if ((pcb->pcb_flags & PCB_FPREGS) == 0) {
+		memset(&pcb->pcb_fpu, 0, sizeof(pcb->pcb_fpu));
+		pcb->pcb_flags |= PCB_FPREGS;
+	}
 	memcpy(&pcb->pcb_fpu.fpscr, &fpregs->fpscr, sizeof(double));
 	for (i = 0; i < 32; i++) {
 		memcpy(&pcb->pcb_fpu.fpr[i].fpr, &fpregs->fpreg[i],
@@ -1217,7 +1247,7 @@ cpu_set_upcall(struct thread *td, void (*entry)(void *), void *arg,
 	    #endif
 	}
 
-	td->td_pcb->pcb_flags = 0;
+	reset_power_extras(td->td_pcb);
 
 	td->td_retval[0] = (register_t)entry;
 	td->td_retval[1] = 0;

@@ -234,7 +234,8 @@ clnt_rdma_create(
 	RPCRDMA_DEBUG(1, "clnt_rdma_create: xprt_rdma_connect=%d\n", error);
 	if (error != 0) {
 		err->re_errno = error;
-		if (error == ENETUNREACH)
+		if (error == ENETUNREACH || error == EHOSTUNREACH ||
+		    error == EADDRNOTAVAIL || error == ENODEV)
 			err->re_status = RPC_SYSTEMERROR;
 		else if (error == EPROTO)
 			err->re_status = RPC_UNKNOWNADDR;
@@ -662,10 +663,10 @@ cannotencode:
 		    tlen2);
 		mr = rpc_reduce_pg(NULL, tlen2, 0, false);
 		rb = mtod(mr, struct rpcrdma_reduce_pg *);
+		rpc_copy_mbuf_to_rb(m2, rb);
 		request_chp = xprt_rdma_create_chunk(&crdma->crdma_xp,
 		    0, rb, NULL, false, ind);
 		if (request_chp != NULL) {
-			rpc_copy_mbuf_to_rb(m2, rb);
 			m_freem(m2);
 			m2 = NULL;
 			chunks[READLIST] = request_chp->num_segment;
@@ -936,8 +937,12 @@ got_reply:
 		goto cannotdecode;
 	}
 	if (rdma_credit == 0) {
-		clnt_rdma_upcall(&crdma->crdma_xp, NULL);
-		goto cannotdecode;
+		/*
+		 * I do not think this should ever happen, but Linux just
+		 * sets the credit to 1 for this case, so we'll do the
+		 * same.
+		 */
+		rdma_credit = 1;
 	}
 	mtx_lock(&crdma->crdma_lock);
 	crdma->crdma_xp.credits = rdma_credit;
@@ -1071,13 +1076,10 @@ got_reply:
 	ok = xdr_replymsg(&xdrs, &reply_msg);
 	if (ok) {
 		if ((reply_msg.rm_reply.rp_stat == MSG_ACCEPTED) &&
-		    (reply_msg.acpted_rply.ar_stat == SUCCESS)) {
+		    (reply_msg.acpted_rply.ar_stat == SUCCESS))
 			errp->re_status = stat = RPC_SUCCESS;
-		} else {
+		else
 			stat = _seterr_reply(&reply_msg, errp);
-			if (stat == RPC_SYSTEMERROR || stat == RPC_FAILED)
-				stat = RPC_CANTRECV;	/* Make it retry. */
-		}
 
 		if (stat == RPC_SUCCESS) {
 			results = xdrmbuf_getall(&xdrs);

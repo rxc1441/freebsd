@@ -105,26 +105,6 @@ _Static_assert(offsetof(struct proc, p_comm) == 0x3e4,
 _Static_assert(offsetof(struct proc, p_emuldata) == 0x4d0,
     "struct proc KBI p_emuldata");
 #endif
-#ifdef __i386__
-_Static_assert(offsetof(struct thread, td_flags) == 0x9c,
-    "struct thread KBI td_flags");
-_Static_assert(offsetof(struct thread, td_pflags) == 0xa8,
-    "struct thread KBI td_pflags");
-_Static_assert(offsetof(struct thread, td_frame) == 0x33c,
-    "struct thread KBI td_frame");
-_Static_assert(offsetof(struct thread, td_emuldata) == 0x380,
-    "struct thread KBI td_emuldata");
-_Static_assert(offsetof(struct proc, p_flag) == 0x6c,
-    "struct proc KBI p_flag");
-_Static_assert(offsetof(struct proc, p_pid) == 0x78,
-    "struct proc KBI p_pid");
-_Static_assert(offsetof(struct proc, p_filemon) == 0x270,
-    "struct proc KBI p_filemon");
-_Static_assert(offsetof(struct proc, p_comm) == 0x288,
-    "struct proc KBI p_comm");
-_Static_assert(offsetof(struct proc, p_emuldata) == 0x31c,
-    "struct proc KBI p_emuldata");
-#endif
 
 SDT_PROVIDER_DECLARE(proc);
 SDT_PROBE_DEFINE(proc, , , lwp__exit);
@@ -866,7 +846,7 @@ thread_cow_get_proc(struct thread *newtd, struct proc *p)
 	newtd->td_realucred = crcowget(p->p_ucred);
 	newtd->td_ucred = newtd->td_realucred;
 	newtd->td_limit = lim_hold(p->p_limit);
-	newtd->td_cowgen = p->p_cowgen;
+	newtd->td_cowgen = PROC_COW_GET(p);
 }
 
 void
@@ -901,7 +881,7 @@ thread_cow_update(struct thread *td)
 	PROC_LOCK(p);
 	oldcred = crcowsync();
 	oldlimit = lim_cowsync();
-	td->td_cowgen = p->p_cowgen;
+	td->td_cowgen = PROC_COW_GET(p);
 	PROC_UNLOCK(p);
 	if (oldcred != NULL)
 		crfree(oldcred);
@@ -919,7 +899,7 @@ thread_cow_synced(struct thread *td)
 	MPASS(td->td_cowgen != p->p_cowgen);
 	MPASS(td->td_ucred == p->p_ucred);
 	MPASS(td->td_limit == p->p_limit);
-	td->td_cowgen = p->p_cowgen;
+	td->td_cowgen = PROC_COW_GET(p);
 }
 
 /*
@@ -1367,6 +1347,8 @@ thread_suspend_check_needed(void)
 	td = curthread;
 	p = td->td_proc;
 	PROC_LOCK_ASSERT(p, MA_OWNED);
+	if ((td->td_dbgflags & TDB_INREMOTEREQ) != 0)
+		return (false);
 	return (P_SHOULDSTOP(p) || ((p->p_flag & P_TRACED) != 0 &&
 	    (td->td_dbgflags & TDB_SUSPEND) != 0));
 }

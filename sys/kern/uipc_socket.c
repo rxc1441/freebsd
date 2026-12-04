@@ -1463,8 +1463,13 @@ solisten_proto_check(struct socket *so)
 {
 	SOCK_LOCK_ASSERT(so);
 
+	/*
+	 * Even a disconnected socket may not be recycled as a listening socket.
+	 * TCP may mark the socket as disconnected but still expect it to remain
+	 * stable for some time.
+	 */
 	if ((so->so_state & (SS_ISCONNECTED | SS_ISCONNECTING |
-	    SS_ISDISCONNECTING)) != 0)
+	    SS_ISDISCONNECTING | SS_ISDISCONNECTED)) != 0)
 		return (EINVAL);
 
 	/*
@@ -1525,7 +1530,7 @@ solisten_proto(struct socket *so, int backlog)
 
 	SOCK_LOCK_ASSERT(so);
 	KASSERT((so->so_state & (SS_ISCONNECTED | SS_ISCONNECTING |
-	    SS_ISDISCONNECTING)) == 0,
+	    SS_ISDISCONNECTING | SS_ISDISCONNECTED)) == 0,
 	    ("%s: bad socket state %p", __func__, so));
 
 	if (SOLISTENING(so))
@@ -4484,40 +4489,6 @@ soopt_mcopyin(struct sockopt *sopt, struct mbuf *m)
 	}
 	if (m != NULL) /* should be allocated enoughly at ip6_sooptmcopyin() */
 		panic("ip6_sooptmcopyin");
-	return (0);
-}
-
-int
-soopt_mcopyout(struct sockopt *sopt, struct mbuf *m)
-{
-	struct mbuf *m0 = m;
-	size_t valsize = 0;
-
-	if (sopt->sopt_val == NULL)
-		return (0);
-	while (m != NULL && sopt->sopt_valsize >= m->m_len) {
-		if (sopt->sopt_td != NULL) {
-			int error;
-
-			error = copyout(mtod(m, char *), sopt->sopt_val,
-			    m->m_len);
-			if (error != 0) {
-				m_freem(m0);
-				return(error);
-			}
-		} else
-			memcpy(sopt->sopt_val, mtod(m, char *), m->m_len);
-		sopt->sopt_valsize -= m->m_len;
-		sopt->sopt_val = (char *)sopt->sopt_val + m->m_len;
-		valsize += m->m_len;
-		m = m->m_next;
-	}
-	if (m != NULL) {
-		/* enough soopt buffer should be given from user-land */
-		m_freem(m0);
-		return(EINVAL);
-	}
-	sopt->sopt_valsize = valsize;
 	return (0);
 }
 
