@@ -51,6 +51,17 @@
 #   xargs -n1 | sort | uniq -d;
 # done
 
+# 20261211: Convert subr_unit test to an ATF test
+OLD_FILES+=usr/tests/sys/kern/subr_unit_test
+
+# 20261211: fwe(4) removed
+OLD_FILES+=boot/kernel/if_fwe.ko
+OLD_FILES+=usr/share/man/man4/fwe.4.gz
+OLD_FILES+=usr/share/man/man4/if_fwe.4.gz
+
+# 20261207: Removal of iflib mp_ring
+OLD_FILES+=usr/include/net/mp_ring.h
+
 # 20261201: mbuf_test removed
 OLD_FILES+=usr/tests/sys/sys/mbuf_test
 
@@ -3869,6 +3880,8 @@ OLD_FILES+=usr/include/netinet/tcp_debug.h
 OLD_FILES+=sbin/sconfig
 OLD_FILES+=usr/share/man/man4/ce.4.gz
 OLD_FILES+=usr/share/man/man4/cp.4.gz
+OLD_FILES+=usr/share/man/man4/i386/ce.4.gz
+OLD_FILES+=usr/share/man/man4/i386/cp.4.gz
 OLD_FILES+=usr/share/man/man8/sconfig.8.gz
 
 # 20221202: remove trpt(8)

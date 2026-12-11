@@ -571,6 +571,8 @@
         ..
         cam
             ctl
+                nvmft
+                ..
             ..
         ..
         capsicum
@@ -839,6 +841,8 @@
             fdescfs
             ..
             fusefs
+            ..
+            msdosfs
             ..
             pjdfstest
             ..

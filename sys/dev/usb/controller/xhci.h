@@ -466,7 +466,7 @@ struct xhci_hw_softc {
 	struct usb_page		ctx_pg;
 	struct usb_page		scratch_pg[XHCI_MAX_SCRATCHPADS];
 
-	struct xhci_hw_dev	devs[XHCI_MAX_DEVICES + 1];
+	struct xhci_hw_dev	*devs[XHCI_MAX_DEVICES + 1];
 };
 
 struct xhci_config_desc {
@@ -575,6 +575,8 @@ struct xhci_softc {
 	uint8_t			sc_conf;
 	/* step status stage of all control transfers */
 	uint8_t			sc_ctlstep;
+	/* MSI or MSI-X in use: the controller clears IMAN.IP itself */
+	uint8_t			sc_msi;
 	/* root HUB port event bitmap, max 256 ports */
 	uint8_t			sc_hub_idata[32];
 

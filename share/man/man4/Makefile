@@ -59,6 +59,7 @@ MAN=	aac.4 \
 	${_bxe.4} \
 	${_aout.4} \
 	${_apic.4} \
+	apex.4 \
 	${_apm.4} \
 	aq.4 \
 	arcmsr.4 \
@@ -190,10 +191,10 @@ MAN=	aac.4 \
 	${_ftwd.4} \
 	full.4 \
 	fusefs.4 \
-	fwe.4 \
 	fwip.4 \
 	fwohci.4 \
 	fxp.4 \
+	gasket.4 \
 	gdb.4 \
 	gem.4 \
 	genet.4 \
@@ -566,9 +567,11 @@ MAN=	aac.4 \
 	smbus.4 \
 	smp.4 \
 	smsc.4 \
+	snd_acp.4 \
 	snd_als4000.4 \
 	snd_atiixp.4 \
 	snd_cmi.4 \
+	snd_cs35l54.4 \
 	snd_cs4281.4 \
 	snd_csa.4 \
 	snd_dummy.4 \
@@ -748,7 +751,6 @@ MLINKS+=fd.4 stderr.4 \
 MLINKS+=ffs.4 ufs.4
 MLINKS+=fdt.4 FDT.4
 MLINKS+=firewire.4 ieee1394.4
-MLINKS+=fwe.4 if_fwe.4
 MLINKS+=fwip.4 if_fwip.4
 MLINKS+=fxp.4 if_fxp.4
 MLINKS+=gem.4 if_gem.4
@@ -1006,6 +1008,13 @@ _linux.4=	linux.4
 _ossl.4=	ossl.4
 _pvscsi.4=	pvscsi.4
 _vmx.4=		vmx.4
+.endif
+
+.if ${MACHINE_ARCH:Mpowerpc64*}
+_ipmi.4=	ipmi.4
+_linux.4=	linux.4
+_nda.4=		nda.4
+_ossl.4=	ossl.4
 .endif
 
 .if ${MACHINE_CPUARCH} == "arm" || ${MACHINE_CPUARCH} == "aarch64" || \

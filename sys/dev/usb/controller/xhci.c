@@ -1083,7 +1083,12 @@ xhci_check_transfer(struct xhci_softc *sc, struct xhci_trb *trb)
 		return;
 	}
 
-	pepext = &sc->sc_hw.devs[index].endp[epno];
+	if (sc->sc_hw.devs[index] == NULL) {
+		DPRINTF("Slot not enabled.\n");
+		return;
+	}
+
+	pepext = &sc->sc_hw.devs[index]->endp[epno];
 
 	/* try to find the USB transfer that generated the event */
 	xfer = xhci_find_transfer(pepext, td_event, &offset);
@@ -1513,7 +1518,7 @@ xhci_set_address(struct usb_device *udev, struct mtx *mtx, uint16_t address)
 
 	index = udev->controller_slot_id;
 
-	hdev = 	&sc->sc_hw.devs[index];
+	hdev = sc->sc_hw.devs[index];
 
 	if (mtx != NULL)
 		mtx_unlock(mtx);
@@ -1769,11 +1774,14 @@ xhci_interrupt(struct xhci_softc *sc)
 		DPRINTFN(16, "real interrupt (status=0x%08x)\n", status);
 	}
 
-	temp = XREAD4(sc, runt, XHCI_IMAN(0));
+	/* With MSI/MSI-X, xhci controller clear the iman. Skip it directly. */
+	if (!sc->sc_msi) {
+		temp = XREAD4(sc, runt, XHCI_IMAN(0));
 
-	/* force clearing of pending interrupts */
-	if (temp & XHCI_IMAN_INTR_PEND)
-		XWRITE4(sc, runt, XHCI_IMAN(0), temp);
+		/* force clearing of pending interrupts */
+		if (temp & XHCI_IMAN_INTR_PEND)
+			XWRITE4(sc, runt, XHCI_IMAN(0), temp);
+	}
 
 	/* check for event(s) */
 	xhci_interrupt_poll(sc);
@@ -2238,22 +2246,23 @@ xhci_setup_isoc(struct usb_xfer *xfer, struct xhci_td *td)
 	struct usb_page_search search;
 	uint32_t dword, len, cur_len, buf_offset, seg_len, npkt;
 	uint32_t mfindex, isoc_frame, isoc_delta;
-	uint8_t mult, tdpc, tbc, tlbpc, shift, ist, y;
+	uint8_t burst, tdpc, tbc, tlbpc, shift, ist, y;
 	int x, i;
 	bool is_in = !!(xfer->endpointno & UE_DIR_IN);
 	bool do_isoc_sync = false;
 	struct xhci_td *td_last;
 
-	/* Compute burst multiplier (SuperSpeed or USB 2.0 high-bandwidth) */
-	mult = xfer->endpoint->ecomp ?
-	    UE_GET_SS_ISO_MULT(xfer->endpoint->ecomp->bmAttributes) :
-	    0;
-	if (mult == 0)
-		mult = (xfer->endpoint->edesc->wMaxPacketSize[1] >> 3) & 3;
-	if (mult > 2)
-		mult = 3;
-	else
-		mult++;
+	/* Compute packets per burst (SuperSpeed or USB 2.0 high-bandwidth) */
+	if (usbd_get_speed(xfer->xroot->udev) >= USB_SPEED_SUPER) {
+		burst = (xfer->endpoint->ecomp != NULL) ?
+		    MIN(xfer->endpoint->ecomp->bMaxBurst, 15) + 1 : 1;
+	} else {
+		burst = (xfer->endpoint->edesc->wMaxPacketSize[1] >> 3) & 3;
+		if (burst > 2)
+			burst = 3;
+		else
+			burst++;
+	}
 
 	mfindex = XREAD4(sc, runt, XHCI_MFINDEX);
 	DPRINTF("MFINDEX=0x%08x IST=0x%x\n", mfindex, sc->sc_ist);
@@ -2311,13 +2320,13 @@ xhci_setup_isoc(struct usb_xfer *xfer, struct xhci_td *td)
 		/* Compute TBC and TLBPC (XHCI 1.2 §4.11.2.3) */
 		if (len == 0) {
 			tbc = 0;
-			tlbpc = mult - 1;
+			tlbpc = 0;
 		} else {
 			tdpc = howmany(len, xfer->max_packet_size);
-			tbc = howmany(tdpc, mult) - 1;
-			tlbpc = tdpc % mult;
+			tbc = howmany(tdpc, burst) - 1;
+			tlbpc = tdpc % burst;
 			if (tlbpc == 0)
-				tlbpc = mult - 1;
+				tlbpc = burst - 1;
 			else
 				tlbpc--;
 		}
@@ -2493,7 +2502,7 @@ xhci_configure_mask(struct usb_device *udev, uint32_t mask, uint8_t drop)
 
 	index = udev->controller_slot_id;
 
-	usbd_get_page(&sc->sc_hw.devs[index].input_pc, 0, &buf_inp);
+	usbd_get_page(&sc->sc_hw.devs[index]->input_pc, 0, &buf_inp);
 
 	input = XHCI_GET_CTX(sc, xhci_input_dev_ctx, ctx_input,
 	    buf_inp.buffer);
@@ -2523,10 +2532,10 @@ xhci_configure_mask(struct usb_device *udev, uint32_t mask, uint8_t drop)
 		x--;
 
 		/* figure out the maximum number of contexts */
-		if (x > sc->sc_hw.devs[index].context_num)
-			sc->sc_hw.devs[index].context_num = x;
+		if (x > sc->sc_hw.devs[index]->context_num)
+			sc->sc_hw.devs[index]->context_num = x;
 		else
-			x = sc->sc_hw.devs[index].context_num;
+			x = sc->sc_hw.devs[index]->context_num;
 
 		/* update number of contexts */
 		temp = le32toh(slot->dwSctx0);
@@ -2534,7 +2543,7 @@ xhci_configure_mask(struct usb_device *udev, uint32_t mask, uint8_t drop)
 		temp |= XHCI_SCTX_0_CTX_NUM_SET(x + 1);
 		slot->dwSctx0 = htole32(temp);
 	}
-	usb_pc_cpu_flush(&sc->sc_hw.devs[index].input_pc);
+	usb_pc_cpu_flush(&sc->sc_hw.devs[index]->input_pc);
 	return (0);
 }
 
@@ -2556,7 +2565,7 @@ xhci_configure_endpoint(struct usb_device *udev,
 
 	index = udev->controller_slot_id;
 
-	usbd_get_page(&sc->sc_hw.devs[index].input_pc, 0, &buf_inp);
+	usbd_get_page(&sc->sc_hw.devs[index]->input_pc, 0, &buf_inp);
 
 	epno = edesc->bEndpointAddress;
 	type = edesc->bmAttributes & UE_XFERTYPE;
@@ -2696,7 +2705,7 @@ xhci_configure_endpoint(struct usb_device *udev,
 #ifdef USB_DEBUG
 	xhci_dump_endpoint(endp);
 #endif
-	usb_pc_cpu_flush(&sc->sc_hw.devs[index].input_pc);
+	usb_pc_cpu_flush(&sc->sc_hw.devs[index]->input_pc);
 
 	return (0);		/* success */
 }
@@ -2829,7 +2838,7 @@ xhci_configure_device(struct usb_device *udev)
 
 	DPRINTF("index=%u\n", index);
 
-	pcinp = &sc->sc_hw.devs[index].input_pc;
+	pcinp = &sc->sc_hw.devs[index]->input_pc;
 
 	usbd_get_page(pcinp, 0, &buf_inp);
 
@@ -2867,7 +2876,7 @@ xhci_configure_device(struct usb_device *udev)
 
 	temp = XHCI_SCTX_0_ROUTE_SET(route) |
 	    XHCI_SCTX_0_CTX_NUM_SET(
-	    sc->sc_hw.devs[index].context_num + 1);
+	    sc->sc_hw.devs[index]->context_num + 1);
 
 	switch (udev->speed) {
 	case USB_SPEED_LOW:
@@ -2881,7 +2890,7 @@ xhci_configure_device(struct usb_device *udev)
 		break;
 	case USB_SPEED_HIGH:
 		temp |= XHCI_SCTX_0_SPEED_SET(3);
-		if (sc->sc_hw.devs[index].nports != 0 &&
+		if (sc->sc_hw.devs[index]->nports != 0 &&
 		    udev->ddesc.bDeviceProtocol == UDPROTO_HSHUBMTT) {
 			DPRINTF("HUB supports MTT\n");
 			temp |= XHCI_SCTX_0_MTT_SET(1);
@@ -2901,7 +2910,7 @@ xhci_configure_device(struct usb_device *udev)
 		break;
 	}
 
-	is_hub = sc->sc_hw.devs[index].nports != 0 &&
+	is_hub = sc->sc_hw.devs[index]->nports != 0 &&
 	    (udev->speed >= USB_SPEED_HIGH);
 
 	if (is_hub)
@@ -2913,7 +2922,7 @@ xhci_configure_device(struct usb_device *udev)
 
 	if (is_hub) {
 		temp |= XHCI_SCTX_1_NUM_PORTS_SET(
-		    sc->sc_hw.devs[index].nports);
+		    sc->sc_hw.devs[index]->nports);
 	}
 
 	slot->dwSctx1 = htole32(temp);
@@ -2922,7 +2931,7 @@ xhci_configure_device(struct usb_device *udev)
 
 	if (is_hub) {
 		temp |= XHCI_SCTX_2_TT_THINK_TIME_SET(
-		    sc->sc_hw.devs[index].tt);
+		    sc->sc_hw.devs[index]->tt);
 	}
 
 	hubdev = udev->parent_hs_hub;
@@ -2993,8 +3002,8 @@ xhci_alloc_device_ext(struct usb_device *udev)
 
 	index = udev->controller_slot_id;
 
-	pc = &sc->sc_hw.devs[index].device_pc;
-	pg = &sc->sc_hw.devs[index].device_pg;
+	pc = &sc->sc_hw.devs[index]->device_pc;
+	pg = &sc->sc_hw.devs[index]->device_pg;
 
 	/* need to initialize the page cache */
 	pc->tag_parent = sc->sc_bus.dma_parent_tag;
@@ -3006,8 +3015,8 @@ xhci_alloc_device_ext(struct usb_device *udev)
 
 	usbd_get_page(pc, 0, &buf_dev);
 
-	pc = &sc->sc_hw.devs[index].input_pc;
-	pg = &sc->sc_hw.devs[index].input_pg;
+	pc = &sc->sc_hw.devs[index]->input_pc;
+	pg = &sc->sc_hw.devs[index]->input_pg;
 
 	/* need to initialize the page cache */
 	pc->tag_parent = sc->sc_bus.dma_parent_tag;
@@ -3021,8 +3030,8 @@ xhci_alloc_device_ext(struct usb_device *udev)
 	/* initialize all endpoint LINK TRBs */
 
 	for (i = 0; i != XHCI_MAX_ENDPOINTS; i++) {
-		pc = &sc->sc_hw.devs[index].endpoint_pc[i];
-		pg = &sc->sc_hw.devs[index].endpoint_pg[i];
+		pc = &sc->sc_hw.devs[index]->endpoint_pc[i];
+		pg = &sc->sc_hw.devs[index]->endpoint_pg[i];
 
 		/* need to initialize the page cache */
 		pc->tag_parent = sc->sc_bus.dma_parent_tag;
@@ -3071,10 +3080,19 @@ xhci_free_device_ext(struct usb_device *udev)
 	index = udev->controller_slot_id;
 	xhci_set_slot_pointer(sc, index, 0);
 
-	usb_pc_free_mem(&sc->sc_hw.devs[index].device_pc);
-	usb_pc_free_mem(&sc->sc_hw.devs[index].input_pc);
+	usb_pc_free_mem(&sc->sc_hw.devs[index]->device_pc);
+	usb_pc_free_mem(&sc->sc_hw.devs[index]->input_pc);
 	for (i = 0; i != XHCI_MAX_ENDPOINTS; i++)
-		usb_pc_free_mem(&sc->sc_hw.devs[index].endpoint_pc[i]);
+		usb_pc_free_mem(&sc->sc_hw.devs[index]->endpoint_pc[i]);
+}
+
+static bool
+xhci_has_slot(struct usb_device *udev)
+{
+	struct xhci_softc *sc = XHCI_BUS2SC(udev->bus);
+	uint8_t index = udev->controller_slot_id;
+
+	return (index <= sc->sc_noslot && sc->sc_hw.devs[index] != NULL);
 }
 
 static struct xhci_endpoint_ext *
@@ -3095,11 +3113,11 @@ xhci_get_endpoint_ext(struct usb_device *udev, struct usb_endpoint_descriptor *e
 
 	index = udev->controller_slot_id;
 
-	pc = &sc->sc_hw.devs[index].endpoint_pc[epno];
+	pc = &sc->sc_hw.devs[index]->endpoint_pc[epno];
 
 	usbd_get_page(pc, 0, &buf_ep);
 
-	pepext = &sc->sc_hw.devs[index].endp[epno];
+	pepext = &sc->sc_hw.devs[index]->endp[epno];
 	pepext->page_cache = pc;
 	pepext->trb = buf_ep.buffer;
 	pepext->physaddr = buf_ep.physaddr;
@@ -4153,7 +4171,7 @@ xhci_get_endpoint_state(struct usb_device *udev, uint8_t epno)
 
 	MPASS(epno != 0);
 
-	hdev =	&sc->sc_hw.devs[udev->controller_slot_id];
+	hdev = sc->sc_hw.devs[udev->controller_slot_id];
 
 	usbd_get_page(&hdev->device_pc, 0, &buf_dev);
 	endp = XHCI_GET_CTX(sc, xhci_dev_ctx, ctx_ep[epno - 1],
@@ -4187,7 +4205,7 @@ xhci_configure_reset_endpoint(struct usb_xfer *xfer)
 	udev = xfer->xroot->udev;
 	index = udev->controller_slot_id;
 
-	pcinp = &sc->sc_hw.devs[index].input_pc;
+	pcinp = &sc->sc_hw.devs[index]->input_pc;
 
 	usbd_get_page(pcinp, 0, &buf_inp);
 
@@ -4282,7 +4300,7 @@ xhci_configure_reset_endpoint(struct usb_xfer *xfer)
 			DPRINTF("Could not drop "
 			    "endpoint %u at slot %u.\n", epno, index);
 		} else {
-			sc->sc_hw.devs[index].ep_configured &= ~mask;
+			sc->sc_hw.devs[index]->ep_configured &= ~mask;
 		}
 	}
 
@@ -4292,10 +4310,10 @@ xhci_configure_reset_endpoint(struct usb_xfer *xfer)
 	 */
 	xhci_configure_mask(udev, mask | 1U, 0);
 
-	if (!(sc->sc_hw.devs[index].ep_configured & mask)) {
+	if (!(sc->sc_hw.devs[index]->ep_configured & mask)) {
 		err = xhci_cmd_configure_ep(sc, buf_inp.physaddr, 0, index);
 		if (err == 0)
-			sc->sc_hw.devs[index].ep_configured |= mask;
+			sc->sc_hw.devs[index]->ep_configured |= mask;
 	} else {
 		err = xhci_cmd_evaluate_ctx(sc, buf_inp.physaddr, index);
 	}
@@ -4426,6 +4444,9 @@ xhci_ep_init(struct usb_device *udev, struct usb_endpoint_descriptor *edesc,
 
 	ep->methods = &xhci_device_generic_methods;
 
+	if (!xhci_has_slot(udev))
+		return;
+
 	pepext = xhci_get_endpoint_ext(udev, edesc);
 
 	USB_BUS_LOCK(udev->bus);
@@ -4441,7 +4462,7 @@ xhci_ep_init(struct usb_device *udev, struct usb_endpoint_descriptor *edesc,
 		sc = XHCI_BUS2SC(udev->bus);
 		index = udev->controller_slot_id;
 		epno = XHCI_EPNO2EPID(edesc->bEndpointAddress);
-		sc->sc_hw.devs[index].ep_configured &= ~(1U << epno);
+		sc->sc_hw.devs[index]->ep_configured &= ~(1U << epno);
 	}
 	USB_BUS_UNLOCK(udev->bus);
 }
@@ -4473,19 +4494,19 @@ xhci_ep_uninit(struct usb_device *udev, struct usb_endpoint *ep)
 	epno = XHCI_EPNO2EPID(edesc->bEndpointAddress);
 	mask = 1U << epno;
 
-	if (sc->sc_hw.devs[index].ep_configured & mask) {
+	if (sc->sc_hw.devs[index]->ep_configured & mask) {
 		USB_BUS_LOCK(udev->bus);
 		xhci_configure_mask(udev, mask, 1);
 		USB_BUS_UNLOCK(udev->bus);
 
-		pcinp = &sc->sc_hw.devs[index].input_pc;
+		pcinp = &sc->sc_hw.devs[index]->input_pc;
 		usbd_get_page(pcinp, 0, &buf_inp);
 		err = xhci_cmd_configure_ep(sc, buf_inp.physaddr, 0, index);
 		if (err) {
 			DPRINTF("Unconfiguring endpoint failed: %d\n", err);
 		} else {
 			USB_BUS_LOCK(udev->bus);
-			sc->sc_hw.devs[index].ep_configured &= ~mask;
+			sc->sc_hw.devs[index]->ep_configured &= ~mask;
 			USB_BUS_UNLOCK(udev->bus);
 		}
 	}
@@ -4507,6 +4528,8 @@ xhci_ep_clear_stall(struct usb_device *udev, struct usb_endpoint *ep)
 		/* root HUB has special endpoint handling */
 		return;
 	}
+	if (!xhci_has_slot(udev))
+		return;
 
 	pepext = xhci_get_endpoint_ext(udev, ep->edesc);
 
@@ -4525,6 +4548,7 @@ static usb_error_t
 xhci_device_init(struct usb_device *udev)
 {
 	struct xhci_softc *sc = XHCI_BUS2SC(udev->bus);
+	struct xhci_hw_dev *hdev;
 	usb_error_t err;
 	uint8_t temp;
 
@@ -4547,12 +4571,16 @@ xhci_device_init(struct usb_device *udev)
 		return (err);
 	}
 
-	if (temp > sc->sc_noslot) {
+	/*
+	 * Slot IDs start at 1.  xhci_has_slot() relies on slot 0 never
+	 * being allocated, because a new udev has controller_slot_id 0.
+	 */
+	if (temp == 0 || temp > sc->sc_noslot) {
 		XHCI_CMD_UNLOCK(sc);
 		return (USB_ERR_BAD_ADDRESS);
 	}
 
-	if (sc->sc_hw.devs[temp].state != XHCI_ST_DISABLED) {
+	if (sc->sc_hw.devs[temp] != NULL) {
 		DPRINTF("slot %u already allocated.\n", temp);
 		XHCI_CMD_UNLOCK(sc);
 		return (USB_ERR_BAD_ADDRESS);
@@ -4562,13 +4590,14 @@ xhci_device_init(struct usb_device *udev)
 
 	udev->controller_slot_id = temp;
 
-	/* reset data structure */
+	/* allocate data structure and mark slot allocated */
 
-	memset(&sc->sc_hw.devs[temp], 0, sizeof(sc->sc_hw.devs[0]));
+	hdev = malloc(sizeof(*hdev), M_USB, M_WAITOK | M_ZERO);
+	hdev->state = XHCI_ST_ENABLED;
 
-	/* set mark slot allocated */
-
-	sc->sc_hw.devs[temp].state = XHCI_ST_ENABLED;
+	USB_BUS_LOCK(&sc->sc_bus);
+	sc->sc_hw.devs[temp] = hdev;
+	USB_BUS_UNLOCK(&sc->sc_bus);
 
 	err = xhci_alloc_device_ext(udev);
 
@@ -4586,6 +4615,7 @@ static void
 xhci_device_uninit(struct usb_device *udev)
 {
 	struct xhci_softc *sc = XHCI_BUS2SC(udev->bus);
+	struct xhci_hw_dev *hdev;
 	uint8_t index;
 
 	/* no init for root HUB */
@@ -4598,10 +4628,16 @@ xhci_device_uninit(struct usb_device *udev)
 
 	if (index <= sc->sc_noslot) {
 		xhci_cmd_disable_slot(sc, index);
-		sc->sc_hw.devs[index].state = XHCI_ST_DISABLED;
 
 		/* free device extension */
 		xhci_free_device_ext(udev);
+
+		USB_BUS_LOCK(&sc->sc_bus);
+		hdev = sc->sc_hw.devs[index];
+		sc->sc_hw.devs[index] = NULL;
+		USB_BUS_UNLOCK(&sc->sc_bus);
+
+		free(hdev, M_USB);
 	}
 
 	XHCI_CMD_UNLOCK(sc);
@@ -4621,26 +4657,36 @@ static void
 xhci_device_resume(struct usb_device *udev)
 {
 	struct xhci_softc *sc = XHCI_BUS2SC(udev->bus);
+	struct xhci_hw_dev *hdev;
 	uint8_t index;
 	uint8_t n;
 	uint8_t p;
+	uint8_t nstreams;
 
 	DPRINTF("\n");
 
 	/* check for root HUB */
 	if (udev->parent_hub == NULL)
 		return;
+	if (!xhci_has_slot(udev))
+		return;
 
 	index = udev->controller_slot_id;
+	hdev = sc->sc_hw.devs[index];
 
 	XHCI_CMD_LOCK(sc);
 
-	/* blindly resume all endpoints */
+	/* Resume all enabled endpoints. */
 
 	USB_BUS_LOCK(udev->bus);
 
 	for (n = 1; n != XHCI_MAX_ENDPOINTS; n++) {
-		for (p = 0; p != XHCI_MAX_STREAMS; p++) {
+		if (xhci_get_endpoint_state(udev, n) ==
+		    XHCI_EPCTX_0_EPSTATE_DISABLED)
+			continue;
+		nstreams = (hdev->endp[n].trb_ep_mode == USB_EP_MODE_STREAMS) ?
+		    XHCI_MAX_STREAMS : 1;
+		for (p = 0; p != nstreams; p++) {
 			XWRITE4(sc, door, XHCI_DOORBELL(index),
 			    n | XHCI_DB_SID_SET(p));
 		}
@@ -4664,14 +4710,19 @@ xhci_device_suspend(struct usb_device *udev)
 	/* check for root HUB */
 	if (udev->parent_hub == NULL)
 		return;
+	if (!xhci_has_slot(udev))
+		return;
 
 	index = udev->controller_slot_id;
 
 	XHCI_CMD_LOCK(sc);
 
-	/* blindly suspend all endpoints */
+	/* Stop all running endpoints. */
 
 	for (n = 1; n != XHCI_MAX_ENDPOINTS; n++) {
+		if (xhci_get_endpoint_state(udev, n) !=
+		    XHCI_EPCTX_0_EPSTATE_RUNNING)
+			continue;
 		err = xhci_cmd_stop_ep(sc, 1, n, index);
 		if (err != 0) {
 			DPRINTF("Failed to suspend endpoint "
@@ -4705,25 +4756,25 @@ xhci_device_state_change(struct usb_device *udev)
 	DPRINTF("\n");
 
 	if (usb_get_device_state(udev) == USB_STATE_CONFIGURED) {
-		err = uhub_query_info(udev, &sc->sc_hw.devs[index].nports,
-		    &sc->sc_hw.devs[index].tt);
+		err = uhub_query_info(udev, &sc->sc_hw.devs[index]->nports,
+		    &sc->sc_hw.devs[index]->tt);
 		if (err != 0)
-			sc->sc_hw.devs[index].nports = 0;
+			sc->sc_hw.devs[index]->nports = 0;
 	}
 
 	XHCI_CMD_LOCK(sc);
 
 	switch (usb_get_device_state(udev)) {
 	case USB_STATE_POWERED:
-		if (sc->sc_hw.devs[index].state == XHCI_ST_DEFAULT)
+		if (sc->sc_hw.devs[index]->state == XHCI_ST_DEFAULT)
 			break;
 
 		/* set default state */
-		sc->sc_hw.devs[index].state = XHCI_ST_DEFAULT;
-		sc->sc_hw.devs[index].ep_configured = 3U;
+		sc->sc_hw.devs[index]->state = XHCI_ST_DEFAULT;
+		sc->sc_hw.devs[index]->ep_configured = 3U;
 
 		/* reset number of contexts */
-		sc->sc_hw.devs[index].context_num = 0;
+		sc->sc_hw.devs[index]->context_num = 0;
 
 		err = xhci_cmd_reset_dev(sc, index);
 
@@ -4734,11 +4785,11 @@ xhci_device_state_change(struct usb_device *udev)
 		break;
 
 	case USB_STATE_ADDRESSED:
-		if (sc->sc_hw.devs[index].state == XHCI_ST_ADDRESSED)
+		if (sc->sc_hw.devs[index]->state == XHCI_ST_ADDRESSED)
 			break;
 
-		sc->sc_hw.devs[index].state = XHCI_ST_ADDRESSED;
-		sc->sc_hw.devs[index].ep_configured = 3U;
+		sc->sc_hw.devs[index]->state = XHCI_ST_ADDRESSED;
+		sc->sc_hw.devs[index]->ep_configured = 3U;
 
 		/* set configure mask to slot only */
 		xhci_configure_mask(udev, 1, 0);
@@ -4753,7 +4804,7 @@ xhci_device_state_change(struct usb_device *udev)
 		break;
 
 	case USB_STATE_CONFIGURED:
-		if (sc->sc_hw.devs[index].state == XHCI_ST_CONFIGURED) {
+		if (sc->sc_hw.devs[index]->state == XHCI_ST_CONFIGURED) {
 			/* deconfigure all endpoints, except EP0 */
 			err = xhci_cmd_configure_ep(sc, 0, 1, index);
 
@@ -4764,13 +4815,13 @@ xhci_device_state_change(struct usb_device *udev)
 		}
 
 		/* set configured state */
-		sc->sc_hw.devs[index].state = XHCI_ST_CONFIGURED;
-		sc->sc_hw.devs[index].ep_configured = 3U;
+		sc->sc_hw.devs[index]->state = XHCI_ST_CONFIGURED;
+		sc->sc_hw.devs[index]->ep_configured = 3U;
 
 		/* reset number of contexts */
-		sc->sc_hw.devs[index].context_num = 0;
+		sc->sc_hw.devs[index]->context_num = 0;
 
-		usbd_get_page(&sc->sc_hw.devs[index].input_pc, 0, &buf_inp);
+		usbd_get_page(&sc->sc_hw.devs[index]->input_pc, 0, &buf_inp);
 
 		xhci_configure_mask(udev, 3, 0);
 

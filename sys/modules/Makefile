@@ -41,6 +41,7 @@ SUBDIR=	\
 	${_allwinner} \
 	${_armv8crypto} \
 	${_armv8_rng} \
+	${_apex} \
 	${_apple_bce} \
 	${_asmc} \
 	ata \
@@ -130,6 +131,7 @@ SUBDIR=	\
 	${_ftwd} \
 	fusefs \
 	${_fxp} \
+	${_gasket} \
 	gem \
 	geom \
 	gpio \
@@ -548,6 +550,14 @@ SUBDIR+=	linux_ntsync
 .endif
 .if ${MACHINE_CPUARCH} == "amd64"
 SUBDIR+=	linux
+SUBDIR+=	filemon_linux
+.endif
+.if ${MACHINE_CPUARCH} == "amd64"
+SUBDIR+=	filemon_linux32
+.endif
+.if ${MACHINE_CPUARCH} == "amd64"
+_apex=		apex
+_gasket=	gasket
 .endif
 .if ${MACHINE_CPUARCH} == "aarch64" || ${MACHINE_CPUARCH} == "amd64" || ${MACHINE_ARCH:Mpowerpc64*}
 SUBDIR+=	linux64
@@ -616,6 +626,10 @@ _vmware=	vmware
 .if ${MACHINE_CPUARCH} == "aarch64" || ${MACHINE_CPUARCH} == "amd64" || \
     ${MACHINE_ARCH} == "armv7" || ${MACHINE_ARCH:Mpowerpc64*} != ""
 _ossl=		ossl
+.endif
+
+.if ${MACHINE_ARCH} == "powerpc64le"
+_aq=		aq
 .endif
 
 # MAC framework
